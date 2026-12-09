@@ -508,7 +508,7 @@ class SwinTextDecoder(BaseDecodeHead):
         out_d2 = self.head_d2(d2) # 直接通过 PixelShuffle x8 恢复原图
         out_d1 = self.head_d1(d1) # 直接通过 PixelShuffle x16 恢复原图
              
-        return [out_main, out_d2, out_d1], [d3, d2, d1]
+        return [out_main, out_d2, out_d1], [d3,d2,d1]
         
     
 

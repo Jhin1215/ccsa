@@ -310,6 +310,10 @@ def get_loss_fn(loss_fn_name):
         return bce_with_logits_dice
     elif loss_fn_name == 'cedice':
         return CEDiceLoss()
+    elif loss_fn_name == 'dice':
+        return soft_dice_loss_with_logits
+    elif loss_fn_name == 'bce':
+        return bce_with_logits_loss
     else:
         raise NotImplementedError()
 
@@ -531,3 +535,126 @@ def bce_with_logits_dice(
     elif dice_weight is None:
         dice_weight = 1.0 - bce_weight
     return bce_weight * bce + dice_weight * dice
+
+
+def soft_dice_loss_with_logits(
+    inputs: torch.Tensor,
+    targets: torch.Tensor,
+    ignore_index: int = 255,
+    eps: float = 1e-5,
+) -> torch.Tensor:
+    """
+    Soft Dice Loss for binary segmentation (logits input).
+
+    Args:
+        inputs: (N, 1, H, W) logits
+        targets: (N, 1, H, W) or (N, H, W)
+        ignore_index: label value to ignore
+        eps: numerical stability
+
+    Returns:
+        scalar dice loss
+    """
+    if targets.dim() == 3:
+        targets = targets.unsqueeze(1)
+
+    # resize logits if needed
+    if inputs.shape[-2:] != targets.shape[-2:]:
+        orig_dtype = inputs.dtype
+        if orig_dtype != torch.float32:
+            inputs = inputs.float()
+        inputs = F.interpolate(
+            inputs,
+            size=targets.shape[-2:],
+            mode="bilinear",
+            align_corners=False,
+        )
+        inputs = inputs.to(orig_dtype)
+
+    targets = targets.to(dtype=inputs.dtype)
+
+    mask = None
+    if ignore_index is not None:
+        mask = (targets != float(ignore_index)).to(dtype=inputs.dtype)
+        targets = (targets * mask).clamp(0, 1)
+
+    probs = torch.sigmoid(inputs)
+
+    if mask is not None:
+        probs = probs * mask
+        targets = targets * mask
+        valid = mask.sum()
+        # 全 ignore，直接返回 0（不反传）
+        if valid < 1:
+            return inputs.new_zeros(())
+
+    inter = (probs * targets).sum(dtype=torch.float32)
+    denom = probs.sum(dtype=torch.float32) + targets.sum(dtype=torch.float32)
+
+    dice_loss = 1.0 - (2.0 * inter + eps) / (denom + eps)
+    return dice_loss
+
+
+def bce_with_logits_loss(
+    inputs: torch.Tensor,
+    targets: torch.Tensor,
+    pos_weight: torch.Tensor | None = None,
+    ignore_index: int = 255,
+    eps: float = 1e-5,
+) -> torch.Tensor:
+    """
+    Binary Cross Entropy loss with logits for binary segmentation.
+
+    Args:
+        inputs: (N, 1, H, W) logits
+        targets: (N, H, W) or (N, 1, H, W)
+        pos_weight: weight for positive class
+        ignore_index: label value to ignore
+        eps: numerical stability
+
+    Returns:
+        scalar BCE loss
+    """
+    if targets.dim() == 3:
+        targets = targets.unsqueeze(1)
+
+    # resize logits if needed
+    if inputs.shape[-2:] != targets.shape[-2:]:
+        orig_dtype = inputs.dtype
+        if orig_dtype != torch.float32:
+            inputs = inputs.float()
+        inputs = F.interpolate(
+            inputs,
+            size=targets.shape[-2:],
+            mode="bilinear",
+            align_corners=False,
+        )
+        inputs = inputs.to(orig_dtype)
+
+    targets = targets.to(dtype=inputs.dtype)
+
+    mask = None
+    if ignore_index is not None:
+        mask = (targets != float(ignore_index)).to(dtype=inputs.dtype)
+        targets = (targets * mask).clamp(0, 1)
+
+    if pos_weight is not None:
+        pos_weight = pos_weight.to(device=inputs.device, dtype=inputs.dtype)
+
+    bce = F.binary_cross_entropy_with_logits(
+        inputs,
+        targets,
+        pos_weight=pos_weight,
+        reduction="none",
+    )
+
+    if mask is not None:
+        valid = mask.sum()
+        # 全 ignore，直接返回 0（不反传）
+        if valid < 1:
+            return inputs.new_zeros(())
+        bce = (bce * mask).sum() / (valid + eps)
+    else:
+        bce = bce.mean()
+
+    return bce

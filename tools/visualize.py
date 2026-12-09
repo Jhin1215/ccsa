@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 from models.model import get_net
-from data_process.dataloader import get_dataloader
+from tools.dataloader import get_dataloader
 
 
 def feature_to_heatmap_tensor(
@@ -89,8 +89,9 @@ def visualize(args, split: str = "test"):
     best_path = Path(args.checkpoint_root) / "best_model.pth"
     assert best_path.exists(), f"best_model.pth not found: {best_path}"
 
-    ckpt = torch.load(best_path, map_location=args.device)
+    ckpt = torch.load(best_path, map_location='cpu', weights_only=False)
     model.load_state_dict(ckpt["model_dict"])
+    del ckpt
     model.to(args.device)
     model.eval()
 

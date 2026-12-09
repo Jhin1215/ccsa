@@ -8,8 +8,6 @@
 
 > 👥 **作者**: Chen Fang, Shuli Cheng\*, Liejun Wang
 
-> ⚠️ **注意**: 核心创新模块（MTCTA和CAQA）在论文录用前暂不公开。当前仓库提供完整的项目框架、训练/推理流程及所有辅助工具。完整源代码将在论文发表后发布。
-
 ## 📑 目录
 
 - [🏗️ 网络架构](#-网络架构)
@@ -65,33 +63,19 @@ CCSA-Net利用CLIP的视觉-语言表示来引导双时相遥感图像的变化�
 ```text
 .
 ├── models/
-│   ├── model.py              # CCSA-Net整体网络配置 + 消融实验设置
-│   ├── clip_encoder.py       # CLIP视觉/文本编码器（ViT + RN骨干网络）
-│   ├── ccsa_fusion.py        # CCSA融合模块（MTCTA + CAQA）
-│   ├── mtcta.py              # 多时相变化感知文本对齐器
-│   ├── caqa.py               # 变化感知查询注意力
-│   ├── decoder_swin_text.py  # SwinUNet解码器（含深度监督）
-│   └── decoder_base.py       # 解码器基础工具
-├── data_process/
-│   ├── dataloader.py         # 数据集加载 + 数据增强
-│   ├── clip_infer.py         # 离线CLIP提示生成
-│   ├── my_transforms.py      # 自定义图像变换
-│   └── rscls.txt             # 遥感场景类别名称词汇表
-├── tools/
-│   ├── utils.py              # 优化器、学习率调度器、损失函数
-│   ├── metric_tool.py        # F1、IoU、OA、Kappa评估指标
-│   ├── logger.py             # 日志记录 + 模型分析
-│   ├── timer.py              # 训练计时统计
-│   └── redgreen.py           # 红绿叠加可视化
-├── assets/
-│   └── json/                 # 预计算CLIP类别预测
-├── imgs/                     # 架构图
-├── train.py                  # 训练入口
-├── infer.py                  # 推理入口
-├── main.py                   # 主入口（分发至训练或推理）
-├── train.sh                  # 示例训练脚本
-├── requirements.txt          # Python依赖
-└── LICENSE                   # Apache License 2.0
+│   ├── model.py              # 完整模型和消融设置
+│   ├── encoder1.py           # CLIP 视觉与文本编码器
+│   ├── fusion37.py           # MTCTA、CAQA 和融合实现
+│   └── decoder_swin_text.py  # 带深度监督的 SwinUNet 解码器
+├── ablation/                 # 模块级消融实现
+├── data_process/             # 离线 CLIP 提示生成与类别词表
+├── tools/                    # 数据加载、损失、指标与可视化
+├── imgs/                     # 模型架构图
+├── main.py                   # 训练和推理入口
+├── train.py                  # 训练流程
+├── infer.py                  # 测试与可视化
+├── train.sh                  # 训练启动脚本
+└── requirements.txt
 ```
 
 ---
@@ -101,8 +85,8 @@ CCSA-Net利用CLIP的视觉-语言表示来引导双时相遥感图像的变化�
 ### 1. 克隆仓库
 
 ```bash
-git clone https://github.com/your-name/CCSA-Net.git
-cd CCSA-Net
+git clone https://github.com/Jhin1215/ccsa.git
+cd ccsa
 ```
 
 ### 2. 环境配置
@@ -155,7 +139,7 @@ basename -a train/A/*.png > train/list/train.txt
 
 #### 数据集路径配置
 
-请在 `data_process/dataloader.py` 的 `get_dataloader()` 函数中修改数据集根目录为本地的实际路径。
+默认从 `./datasets/<dataset_name>` 读取数据集。可通过 `--data_root /path/to/WHU-CD` 指定实际数据集目录。
 
 ### 4. CLIP提示生成
 
@@ -221,11 +205,9 @@ w = torch.softmax(scores, dim=1).unsqueeze(-1)   # (B, K, 1)
 **运行脚本：**
 
 ```bash
-cd tools
-python clip_infer.py \
-    --src_path /path/to/dataset \
-    --json_out ../assets/json \
-    --class_names_path rscls.txt \
+python data_process/clip_infer.py \
+    --src_path ./datasets/WHU-CD \
+    --dataset_name WHU-CD \
     --model_name ViT-B/16 \
     --device cuda:0 \
     --split train val test \
@@ -250,12 +232,12 @@ assets/
 └── label2idx.json        # 类别名称到索引的映射
 ```
 
-#### 4.3 训练时的提示加载（`data_process/dataloader.py`）
+#### 4.3 训练时的提示加载（`tools/dataloader.py`）
 
 训练期间，`CDDataset` 加载预计算的JSON文件并为每个样本提取Top-K提示：
 
 ```python
-# data_process/dataloader.py
+# tools/dataloader.py
 self.prompt_a_dict = json.load(open('./assets/json/{dataset}/{split}/A.json'))
 self.prompt_b_dict = json.load(open('./assets/json/{dataset}/{split}/B.json'))
 self.label2idx = json.load(open('./assets/label2idx.json'))
@@ -275,39 +257,36 @@ def _make_prompt(self, sd):
 
 ### 5. 训练
 
-通过 `main.py` 启动训练：
+用下面的命令训练完整 CCSA-Net。也可用 `bash train.sh` 加相同参数启动。
 
 ```bash
-# 单GPU训练
-python main.py --mode train --gpu 0 --dataset_name WHU-CD
-
-# 自定义超参数
-python main.py --mode train --gpu 0 \
-    --net cdclip \
-    --topk 6 \
-    --dataset_name WHU-CD \
-    --lr 1e-4 \
-    --batch_size 32 \
-    --loss_fn bcedice
-```
-
-或使用提供的 `train.sh`：
-
-```bash
-# 编辑 train.sh 顶部的变量，然后执行：
-source train.sh
+python main.py --mode train --gpu 0 --net cdclip --topk 5 --dataset_name WHU-CD
 ```
 
 ### 6. 推理与可视化
 
-```bash
-# 在测试集上评估 + 生成热力图可视化
-python main.py --mode infer --gpu 0 --dataset_name WHU-CD
+**权重和预生成类标**：[网盘占位链接（待替换，暂不可下载）](https://example.invalid/ccsa-net-downloads)。
+
+下载后，把四个数据集的权重及类标 JSON 按以下结构放到仓库根目录：
+
+```text
+checkpoints/
+├── whu/best_model.pth
+├── levir/best_model.pth
+├── cdd/best_model.pth
+└── gz-cd/best_model.pth
+assets/
+├── label2idx.json
+└── json/<dataset_name>/<split>/{A,B}.json
 ```
 
-输出：
-- 评估指标：`results-WHU-CD-cdclip/infer_log.txt`
-- 可视化热力图：`results-WHU-CD-cdclip/heatmaps/`
+```bash
+python main.py --mode infer --gpu 0 --net cdclip --topk 5 \
+    --dataset_name WHU-CD --data_root ./datasets/WHU-CD \
+    --checkpoint_root ./checkpoints/whu
+```
+
+评估指标写入 `results-WHU-CD-cdclip/infer_log.txt`，热力图保存在 `results-WHU-CD-cdclip/heatmaps/`。
 
 ## 🧪 实验结果
 
@@ -445,4 +424,4 @@ python main.py --mode infer --gpu 0 --dataset_name WHU-CD
 
 ## 📄 许可证
 
-本项目基于 [Apache License 2.0](LICENSE) 协议发布。
+本项目基于 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 协议发布。

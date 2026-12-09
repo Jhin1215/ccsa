@@ -8,8 +8,6 @@
 
 > 👥 **Authors**: Chen Fang, Shuli Cheng\*, Liejun Wang
 
-> ⚠️ **Notice**: The core innovation modules (MTCTA and CAQA) are temporarily withheld pending paper acceptance. The current repository provides the overall project scaffold, training/inference pipelines, and all supporting utilities. Full source code will be released upon publication.
-
 ## 📑 Table of Contents
 
 - [🏗️ Network Architecture](#-network-architecture)
@@ -65,33 +63,19 @@ CCSA-Net leverages CLIP's vision-language representations to guide change detect
 ```text
 .
 ├── models/
-│   ├── model.py              # CCSA-Net overall network + ablation settings
-│   ├── clip_encoder.py       # CLIP visual/text encoder (ViT + RN backbones)
-│   ├── ccsa_fusion.py        # CCSA fusion module (MTCTA + CAQA)
-│   ├── mtcta.py              # Multi-Temporal Change-aware Text Aligner
-│   ├── caqa.py               # Change-Aware Query Attention
-│   ├── decoder_swin_text.py  # SwinUNet decoder with deep supervision
-│   └── decoder_base.py       # Decoder base utilities
-├── data_process/
-│   ├── dataloader.py         # Dataset loading + data augmentation
-│   ├── clip_infer.py         # Offline CLIP prompt generation
-│   ├── my_transforms.py      # Custom image transforms
-│   └── rscls.txt             # Remote sensing class name vocabulary
-├── tools/
-│   ├── utils.py              # Optimizer, LR schedulers, loss functions
-│   ├── metric_tool.py        # F1, IoU, OA, Kappa metrics
-│   ├── logger.py             # Logging + model profiling
-│   ├── timer.py              # Training ETA estimation
-│   └── redgreen.py           # Red-green overlay visualization
-├── assets/
-│   └── json/                 # Pre-computed CLIP class predictions
-├── imgs/                     # Architecture figures (placeholder)
-├── train.py                  # Training entry point
-├── infer.py                  # Inference entry point
-├── main.py                   # Main entry (dispatches to train or infer)
-├── train.sh                  # Example training script
-├── requirements.txt          # Python dependencies
-└── LICENSE                   # Apache License 2.0
+│   ├── model.py              # Full model and ablation settings
+│   ├── encoder1.py           # CLIP visual and text encoder
+│   ├── fusion37.py           # MTCTA, CAQA, and their fusion
+│   └── decoder_swin_text.py  # SwinUNet decoder with deep supervision
+├── ablation/                 # Module-level ablation implementations
+├── data_process/             # Offline CLIP prompts and class vocabulary
+├── tools/                    # Data loading, loss, metrics, and visualization
+├── imgs/                     # Architecture figures
+├── main.py                   # Training and inference entry point
+├── train.py                  # Training loop
+├── infer.py                  # Test-set inference and visualization
+├── train.sh                  # Training launcher
+└── requirements.txt
 ```
 
 ---
@@ -101,8 +85,8 @@ CCSA-Net leverages CLIP's vision-language representations to guide change detect
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/your-name/CCSA-Net.git
-cd CCSA-Net
+git clone https://github.com/Jhin1215/ccsa.git
+cd ccsa
 ```
 
 ### 2. Environment Setup
@@ -155,7 +139,7 @@ basename -a train/A/*.png > train/list/train.txt
 
 #### Dataset Path Configuration
 
-Update the dataset root paths in `data_process/dataloader.py` → `get_dataloader()` to match your local setup.
+The default dataset directory is `./datasets/<dataset_name>`. Set `--data_root /path/to/WHU-CD` to use a different directory.
 
 ### 4. CLIP Prompt Generation
 
@@ -221,11 +205,9 @@ This design choice preserves the full dynamic range of CLIP's similarity scores.
 **Running the script:**
 
 ```bash
-cd tools
-python clip_infer.py \
-    --src_path /path/to/dataset \
-    --json_out ../assets/json \
-    --class_names_path rscls.txt \
+python data_process/clip_infer.py \
+    --src_path ./datasets/WHU-CD \
+    --dataset_name WHU-CD \
     --model_name ViT-B/16 \
     --device cuda:0 \
     --split train val test \
@@ -250,12 +232,12 @@ assets/
 └── label2idx.json        # Class name to index mapping
 ```
 
-#### 4.3 Prompt Loading During Training (`data_process/dataloader.py`)
+#### 4.3 Prompt Loading During Training (`tools/dataloader.py`)
 
 During training, `CDDataset` loads the pre-computed JSON files and extracts top-K prompts for each sample:
 
 ```python
-# data_process/dataloader.py
+# tools/dataloader.py
 self.prompt_a_dict = json.load(open('./assets/json/{dataset}/{split}/A.json'))
 self.prompt_b_dict = json.load(open('./assets/json/{dataset}/{split}/B.json'))
 self.label2idx = json.load(open('./assets/label2idx.json'))
@@ -275,39 +257,36 @@ These top-K indices and logit scores are passed to the model as `(idx_t1, idx_t2
 
 ### 5. Training
 
-Run training via `main.py`:
+Train the full CCSA-Net with the command below. You can also pass the same options to `bash train.sh`.
 
 ```bash
-# Single GPU training
-python main.py --mode train --gpu 0 --dataset_name WHU-CD
-
-# With custom hyperparameters
-python main.py --mode train --gpu 0 \
-    --net cdclip \
-    --topk 6 \
-    --dataset_name WHU-CD \
-    --lr 1e-4 \
-    --batch_size 32 \
-    --loss_fn bcedice
+python main.py --mode train --gpu 0 --net cdclip --topk 5 --dataset_name WHU-CD
 ```
 
-Or use the provided `train.sh`:
+### 6. Inference & Visualization
+
+**Checkpoints and precomputed class prompts**: [download placeholder (pending, download unavailable)](https://example.invalid/ccsa-net-downloads).
+
+After downloading, place the four checkpoints and JSON files at these paths relative to the repository root:
+
+```text
+checkpoints/
+├── whu/best_model.pth
+├── levir/best_model.pth
+├── cdd/best_model.pth
+└── gz-cd/best_model.pth
+assets/
+├── label2idx.json
+└── json/<dataset_name>/<split>/{A,B}.json
+```
 
 ```bash
-# Edit variables at the top of train.sh, then:
-source train.sh
+python main.py --mode infer --gpu 0 --net cdclip --topk 5 \
+    --dataset_name WHU-CD --data_root ./datasets/WHU-CD \
+    --checkpoint_root ./checkpoints/whu
 ```
 
-### 🔍 Inference & Visualization
-
-```bash
-# Evaluate on test set + generate heatmap visualizations
-python main.py --mode infer --gpu 0 --dataset_name WHU-CD
-```
-
-Output:
-- Metrics: `results-WHU-CD-cdclip/infer_log.txt`
-- Heatmaps: `results-WHU-CD-cdclip/heatmaps/`
+Metrics are written to `results-WHU-CD-cdclip/infer_log.txt`. Heatmaps are saved under `results-WHU-CD-cdclip/heatmaps/`.
 
 ## 🧪 Experimental Results
 
@@ -444,4 +423,4 @@ The best results are in <b>bold</b> (1st), the second-best in <i>italic</i> (2nd
 
 ## 📄 License
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+This project is licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

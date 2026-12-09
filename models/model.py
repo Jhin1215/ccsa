@@ -7,8 +7,7 @@ import torch.nn.init as init
 import torch.nn.functional as F
 
 # from models.encoder import Encoder  # 无文本
-from models.clip_encoder import Encoder
-from models.ccsa_fusion import Fusion
+from models.encoder1 import Encoder
 # from models.encoder2 import Encoder
 # from models.encoder3 import Encoder
 # from models.fusion import Fusion
@@ -99,11 +98,12 @@ class Net(nn.Module):
             out_dims=embed_dims,
             class_names=class_names,
             up_rates=up_rates,
-            use_text=ablation_setting['use_text']
+            use_text=ablation_setting['use_text'],
+            multi_template=ablation_setting['use_multi_t']
         )
         # cdclip
         if net == 'cdclip':
-            from models.ccsa_fusion import Fusion
+            from models.fusion37 import Fusion # 2k 个通道(92.05)
             from models.decoder_swin_text import SwinTextDecoder        
             self.fusion = Fusion(
                 text_global=text_dim, 
@@ -212,6 +212,7 @@ def get_net(args):
         'clip_name': 'RN50',
         'use_visual_gate': True,
         'use_align_para': True,
+        'use_multi_t': True,
     }
     if args.net == 'cdclip':
         pass
@@ -239,7 +240,10 @@ def get_net(args):
 
     elif args.net == 'wo_align_para':
         ablation_setting['use_align_para'] = False
-    
+
+    elif args.net == 'use_single_t':
+        ablation_setting['use_multi_t'] = False
+        
     else:
         raise "model not definition !!!"
 

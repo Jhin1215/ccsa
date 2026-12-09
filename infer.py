@@ -8,7 +8,7 @@ import torch
 from tqdm import tqdm
 
 from models.model import get_net
-from data_process.dataloader import get_dataloader
+from tools.dataloader import get_dataloader
 from tools import utils
 from tools.visualize import visualize
 from tools.logger import Logger
@@ -33,20 +33,23 @@ def infer(args):
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
+    best_path = Path(args.checkpoint_root) / 'best_model.pth'
+    if not best_path.is_file():
+        raise FileNotFoundError(f'Checkpoint not found: {best_path}')
+
     # 构建模型
     model, preprocess = get_net(args)
     mean, std = preprocess.transforms[-1].mean, preprocess.transforms[-1].std
     loss_fn = utils.get_loss_fn(args.loss_fn)
 
     # 加载最佳模型
-    best_path = Path(args.checkpoint_root) / 'best_model.pth'
-    assert best_path.exists(), f"best_model.pth not found: {best_path}"
-    ckpt = torch.load(best_path, map_location=args.device)
+    ckpt = torch.load(best_path, map_location='cpu', weights_only=False)
     model.load_state_dict(ckpt['model_dict'])
-    print(f"=> loaded best_model: epoch {ckpt.get('epoch', '?')}, "
-          f"F1={ckpt.get('f1', '?'):.6f}, IoU={ckpt.get('iou', '?'):.6f}")
+    print(f"=> loaded best_model: epoch {ckpt.get('epoch', '?')}")
+    del ckpt
 
     # 日志
+    Path(args.save_path).mkdir(parents=True, exist_ok=True)
     logger = Logger(name='infer_logger', log_path=Path(args.save_path) / 'infer_log.txt')
 
     # Test 评估

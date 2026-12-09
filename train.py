@@ -1,12 +1,11 @@
-from ctypes import util
 import os
 from pathlib import Path
 import math
 import random
 import glob
+import cv2
+import matplotlib.pyplot as plt
 
-from regex import P
-from sympy import use
 import torch.storage
 from tqdm import tqdm
 import numpy as np
@@ -18,7 +17,7 @@ from torch.nn.utils import clip_grad_norm_
 from torch.utils.tensorboard import SummaryWriter
 
 from models.model import get_net
-from data_process.dataloader import get_dataloader
+from tools.dataloader import get_dataloader
 from tools import utils
 from tools.timer import Timer
 from tools.logger import Logger
@@ -26,30 +25,64 @@ from tools.metric_tool import ConfusionMatrix
 
 
 def calc_alignment_loss(aux_maps, labels):
+    """
+    只计算图文语义对齐损失 (Text-Visual Alignment Loss)
+    [修复] 1. 移除 GT 下采样，改为预测图上采样
+    [修复] 2. 构建 2 通道 (Bg, Fg) 输出
+    [修复] 3. 使用 autocast(enabled=False) 解决 AMP 报错
+    """
     if not aux_maps:
         return 0.0
-
+    
     loss_align = 0.0
-
+    
+    # 1. 临时退出 AMP 环境，强制使用 float32
     with torch.cuda.amp.autocast(enabled=False):
+        
+        # 准备 GT: 
+        # 假设 labels 已经是 (B, 256, 256) 或者 (B, 1, 256, 256)
+        # NLLLoss 需要 Long 类型的 (B, H, W)
         target = labels.long()
         if target.ndim == 4:
-            target = target.squeeze(1)
-
+            target = target.squeeze(1) # 变成 (B, 256, 256)
+            
         for score_map in aux_maps:
+            # score_map: (B, K, h, w)
+            # h, w 通常较小 (e.g., 32, 64)
+            
+            # [关键] 强转 float32
             score_map_fp32 = score_map.float()
+            
+            # 1. K -> 1 映射 (Max Pooling)
+            # 得到 (B, 1, h, w) 的前景分数
             fg_score, _ = score_map_fp32.max(dim=1, keepdim=True)
+            
+            # 2. 上采样 (Upsampling)
+            # 直接对齐到 target 的尺寸 (256, 256)
+            # 使用 bilinear 保证梯度平滑，避免锯齿
             fg_prob_up = F.interpolate(
-                fg_score,
-                size=target.shape[-2:],
-                mode='bilinear',
+                fg_score, 
+                size=target.shape[-2:], # (256, 256)
+                mode='bilinear', 
                 align_corners=False
             )
+            
+            # 3. 数值保护 (防止 log(0))
+            # 限制在 (1e-6, 1-1e-6) 之间
             fg_prob_up = torch.clamp(fg_prob_up, 1e-6, 1.0 - 1e-6)
+            
+            # 4. 构建 2 通道输出: [Background, Foreground]
+            # bg = 1 - fg
             bg_prob_up = 1.0 - fg_prob_up
+            
+            # 拼接 -> (B, 2, 256, 256)
             probs_2ch = torch.cat([bg_prob_up, fg_prob_up], dim=1)
+            
+            # 5. 计算 NLLLoss
+            # 因为我们已经是概率了，所以取 log 后用 NLLLoss
+            # NLLLoss(log_input, target) 等价于 CrossEntropy
             loss_align += F.nll_loss(torch.log(probs_2ch), target)
-
+            
     return loss_align / len(aux_maps)
 
 
@@ -63,8 +96,9 @@ def fit(args):
     torch.manual_seed(SEED)
     torch.cuda.manual_seed(SEED)
 
-    # ====== CUDNN 设置 ======
-    if args.device.type != 'cpu':
+    # ====== 设备 & CUDNN 设置 ======
+    args.device = torch.device(f'cuda:0' if torch.cuda.is_available() else 'cpu')
+    if args.device != 'cpu':
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
 
@@ -108,7 +142,7 @@ def fit(args):
     if args.resume is not None and args.resume:
         if os.path.isfile(resume_path):
             print(f"=> loading checkpoint '{resume_path}'")
-            checkpoint = torch.load(resume_path, map_location=args.device)
+            checkpoint = torch.load(resume_path, map_location=args.device, weights_only=False)
             args.start_epoch = checkpoint['epoch'] + 1
             # 每个 epoch 只看 len_train 个 batch
             cur_iter = args.start_epoch * len_train
@@ -121,7 +155,7 @@ def fit(args):
 
         # 恢复 best 模型对应的 F1 / IoU（上一轮训练选出来的）
         if os.path.isfile(best_path):
-            checkpoint = torch.load(best_path, map_location=args.device)
+            checkpoint = torch.load(best_path, map_location=args.device, weights_only=False)
             best_f1_val = checkpoint.get('f1', -1.0)
             best_iou_val = checkpoint.get('iou', -1.0)
             print(f"=> loaded best_model '{best_path}', "
@@ -134,7 +168,7 @@ def fit(args):
     # Timer 的 total 也按“batch 总数”来
     timer = Timer(args.total_iter)
     logger.write_dict(args.__dict__)
-    logger.write_params_flops(model)
+    # logger.write_params_flops(model)
 
     for epoch in range(args.start_epoch, args.total_epoch):
         # 训练一个 epoch：返回这个 epoch 后的全局 batch 计数
@@ -220,8 +254,8 @@ def fit(args):
     print("=> loaded best_model: epoch {}".format(state_dict['epoch']))
     model.load_state_dict(state_dict['model_dict'])
     # 再在 test 上跑一次（主要是为了统一 log 格式）
-    val(args, dataloader_test, model, loss_fn, optimizer.param_groups[0]["lr"], -1, logger)
-
+    val(args, dataloader_test, model, loss_fn, optimizer.param_groups[0]["lr"], -1, logger, mean, std)
+        
 
 def train_with_amp(args, dataloader, model, optimizer, loss_fn, epoch, cur_iter,
                    logger, timer, lr_scheduler):
@@ -339,7 +373,7 @@ def train_with_amp(args, dataloader, model, optimizer, loss_fn, epoch, cur_iter,
 
 
 @torch.no_grad()
-def val(args, dataloader, model, loss_fn, lr, epoch, logger):
+def val(args, dataloader, model, loss_fn, lr, epoch, logger, mean=None, std=None):
     model.eval()
     cm = ConfusionMatrix(n_class=2)
     mode = 'test' if epoch == -1 else 'valid'
@@ -363,7 +397,7 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger):
             text = (None, None, None, None)
         img_name = batch['img_name'][0]
 
-        outputs, _, _ = model((pre_imgs, post_imgs), text)
+        outputs, vis_dict, _ = model((pre_imgs, post_imgs), text)
         loss = args.deep_weight[0] * loss_fn(outputs[0], labels)
         for i in range(1, len(outputs)):
             loss = loss + args.deep_weight[i] * loss_fn(outputs[i], labels)
@@ -378,17 +412,69 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger):
 
         pred = pred.cpu().numpy()
         labels_np = labels.squeeze(1).long().cpu().numpy()
+
+        # Persist exact binary outputs used by the test confusion matrix.
+        if mode == 'test':
+            pred_dir = Path(args.vis_root) / 'pred'
+            gt_dir = Path(args.vis_root) / 'gt'
+            pred_dir.mkdir(parents=True, exist_ok=True)
+            gt_dir.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(pred_dir / f'{img_name}.png'), (pred[0].astype(np.uint8) * 255))
+            cv2.imwrite(str(gt_dir / f'{img_name}.png'), (labels_np[0].astype(np.uint8) * 255))
+
         f1 = cm.update_cm(pr=pred, gt=labels_np)
         pbar.set_postfix({
             'f1': f'{f1 * 100: .2f}',
             'loss': f'{loss.item():.4f}',
         })
 
-        if mode == 'test':
-            img_list.append({'f1': f1,
-                             'img_name': img_name,
-                             'pred': pred,
-                             'label': labels_np})
+        if mode == 'test' and mean is not None:
+            # 保存红绿
+            save_dir = Path(args.vis_root)/ 'rg'
+            save_dir.mkdir(parents=True, exist_ok=True)
+
+            save_path = save_dir / f'{img_name}.png'
+            generate_red_green_map(
+                pred_np=pred,
+                gt_np=labels_np,
+                save_path=save_path
+            )
+
+            heat_dir = Path(args.vis_root) / 'heatmap'
+            heat_dir.mkdir(parents=True, exist_ok=True)
+            heat_path = heat_dir / f'{img_name}.png'
+            if outputs[0].shape[1] == 1:
+                prob_map = outputs[0][0:1, 0:1]          # (1,1,H,W)
+            else:
+                prob_map = outputs[0][0:1, 1:2]          # (1,1,H,W) 变化类通道
+            overlay = post_imgs[0].detach()  # (3,H,W) but normalized
+            mean_t = torch.tensor(mean, device=overlay.device, dtype=overlay.dtype).view(3,1,1)
+            std_t  = torch.tensor(std,  device=overlay.device, dtype=overlay.dtype).view(3,1,1)
+            overlay = (overlay * std_t + mean_t).clamp(0, 1)
+            feature_to_heatmap_tensor(
+                feats=prob_map,              # ✅ (1,1,H,W) 当成 feature 用
+                output_shape=(256, 256),
+                save_path=heat_path,
+                overlay_image=overlay,       # ✅ 反归一化后的 RGB [0,1]
+                alpha=0.5
+            )
+            # feats = vis_dict['d64'][0]   # (C,H,W)
+            # # overlay 反归一化：CLIP mean/std
+            # overlay = post_imgs[0].detach()  # (3,H,W)
+
+            # mean_t = torch.tensor(mean, device=overlay.device, dtype=overlay.dtype).view(3, 1, 1)
+            # std_t  = torch.tensor(std,  device=overlay.device, dtype=overlay.dtype).view(3, 1, 1)
+
+            # overlay = overlay * std_t + mean_t
+            # overlay = overlay.clamp(0, 1)
+
+            # feature_to_heatmap_tensor(
+            #     feats=feats,
+            #     output_shape=(256, 256),
+            #     save_path=heat_path,
+            #     overlay_image=overlay,   # ✅ 现在满足 (3,H,W), RGB, [0,1]
+            #     alpha=0.5
+            # )
         del pre_imgs, post_imgs, outputs, loss, labels
 
     # generate_red_green_map(args, img_list)
@@ -529,7 +615,7 @@ def process_best_models(args, dataloader, model, loss_fn, lr, logger, epoch=-1):
         print(f"正在评估: {os.path.basename(ckpt_path)}")
 
         # 1. 先加载对应模型权重
-        checkpoint = torch.load(ckpt_path, map_location=args.device)
+        checkpoint = torch.load(ckpt_path, map_location=args.device, weights_only=False)
         model.load_state_dict(checkpoint['model_dict'])
 
         # 2. 正确调用 val（注意 lr 和 epoch 的位置）
@@ -593,3 +679,130 @@ def process_best_models(args, dataloader, model, loss_fn, lr, logger, epoch=-1):
             if ckpt_path not in models_to_keep and os.path.exists(ckpt_path):
                 os.remove(ckpt_path)
                 print(f"已删除: {os.path.basename(ckpt_path)}")
+
+
+def feature_to_heatmap_tensor(
+    feats: torch.Tensor,
+    output_shape=(256, 256),
+    save_path: str | os.PathLike | None = None,
+    overlay_image: torch.Tensor | None = None,
+    alpha: float = 0.6,
+) -> torch.Tensor:
+    """
+    feats:
+        (1, C, H, W) or (C, H, W)
+
+    overlay_image (optional):
+        (3, H, W), RGB, value in [0,1]
+        如果提供，则生成 heatmap 并叠加到该图像上
+
+    alpha:
+        heatmap 透明度，0~1，越大越偏向 heatmap
+
+    return:
+        (3, H, W) float32 tensor, RGB, [0,1]
+        - 若 overlay_image=None: 返回 pure heatmap
+        - 若 overlay_image!=None: 返回 overlay heatmap
+    """
+
+    # -------- 1. feature -> heatmap --------
+    if feats.dim() == 3:
+        feats = feats.unsqueeze(0)  # (1,C,h,w)
+
+    channel_mean = torch.mean(feats, dim=1, keepdim=True)  # (1,1,h,w)
+    channel_mean = F.interpolate(
+        channel_mean,
+        size=output_shape,
+        mode="bilinear",
+        align_corners=False,
+    )
+
+    arr = channel_mean.squeeze().detach().cpu().numpy().astype(np.float32)
+    mn, mx = float(arr.min()), float(arr.max())
+    arr_norm = (arr - mn) / (mx - mn + 1e-7)
+
+    gray = (arr_norm * 255.0).round().astype(np.uint8)
+    heatmap_bgr = cv2.applyColorMap(gray, cv2.COLORMAP_JET)
+    heatmap_rgb = cv2.cvtColor(heatmap_bgr, cv2.COLOR_BGR2RGB)
+
+    # -------- 2. optional overlay --------
+    if overlay_image is not None:
+        assert overlay_image.dim() == 3 and overlay_image.shape[0] == 3, \
+            "overlay_image must be (3,H,W), RGB, [0,1]"
+
+        img = (
+            overlay_image
+            .permute(1, 2, 0)
+            .detach()
+            .cpu()
+            .numpy()
+        )
+        img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
+
+        heatmap_rgb = cv2.addWeighted(
+            img,
+            1.0 - alpha,
+            heatmap_rgb,
+            alpha,
+            0
+        )
+
+    # -------- 3. to tensor --------
+    out_tensor = (
+        torch.from_numpy(heatmap_rgb)
+        .permute(2, 0, 1)
+        .float() / 255.0
+    )
+
+    # -------- 4. optional save --------
+    if save_path is not None:
+        save_path = Path(save_path)
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(
+            str(save_path),
+            cv2.cvtColor(heatmap_rgb, cv2.COLOR_RGB2BGR)
+        )
+
+    return out_tensor
+
+
+def generate_red_green_map(
+    pred_np: np.ndarray,
+    gt_np: np.ndarray,
+    save_path: str | os.PathLike,
+):
+    """
+    生成红绿(这里实际是：白/红/黑/青)对比图：
+      TP(1,1)=白色  [255,255,255]
+      FP(1,0)=红色  [255,0,0]
+      TN(0,0)=黑色  [0,0,0]
+      FN(0,1)=青色  [0,255,255]
+    pred_np / gt_np: (H,W) 或 (1,H,W)
+    """
+    pred_np = np.squeeze(pred_np).astype(np.uint8)
+    gt_np = np.squeeze(gt_np).astype(np.uint8)
+
+    if pred_np.shape != gt_np.shape:
+        raise ValueError(f"Shape mismatch: pred {pred_np.shape}, gt {gt_np.shape}")
+
+    h, w = pred_np.shape
+    red_green_image = np.zeros((h, w, 3), dtype=np.uint8)
+
+    index_tp = np.where(np.logical_and(pred_np == 1, gt_np == 1))  # TP
+    index_fp = np.where(np.logical_and(pred_np == 1, gt_np == 0))  # FP
+    index_tn = np.where(np.logical_and(pred_np == 0, gt_np == 0))  # TN
+    index_fn = np.where(np.logical_and(pred_np == 0, gt_np == 1))  # FN
+
+    red_green_image[index_tp] = [255, 255, 255]  # white
+    red_green_image[index_fp] = [255, 0, 0]      # red
+    red_green_image[index_tn] = [0, 0, 0]        # black
+    red_green_image[index_fn] = [0, 255, 255]    # cyan
+
+    save_path = Path(save_path)
+    save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    sp = str(save_path)
+    if sp.endswith((".tif", ".tiff")):
+        plt.imsave(sp, red_green_image, format="TIFF")
+    else:
+        plt.imsave(sp, red_green_image)

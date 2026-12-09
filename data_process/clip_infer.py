@@ -45,28 +45,28 @@ def predict_image_logits(image_path, model, preprocess, text_tokens, device):
 
 def main():
     ap = argparse.ArgumentParser(description="Offline CLIP scoring (Logits Storage)")
-    DATASET_NAME = 'GZ-CD'
-    ap.add_argument("--src_path", type=str, default=f"/home/fangc/datasets/{DATASET_NAME}")
-    ap.add_argument("--json_out", type=str, default="../assets/json")
+    project_dir = Path(__file__).resolve().parents[1]
+    ap.add_argument("--src_path", type=Path, required=True)
+    ap.add_argument("--dataset_name", help="Output dataset name. Defaults to the source directory name.")
+    ap.add_argument("--json_out", type=Path, default=project_dir / "assets" / "json")
     ap.add_argument("--split", nargs="+", default=["train", "val", "test"])
     ap.add_argument("--img_split", nargs="+", default=["A", "B"])
-    ap.add_argument("--class_names_path", type=str, default="rscls.txt")
-    ap.add_argument("--label2idx_out", type=str, default="../assets/label2idx.json")
-    ap.add_argument("--model_name", type=str, default="ViT-B/16")
-    ap.add_argument("--pretrained_root", type=str, default="/home/fangc/clip_openai")
-    ap.add_argument("--device", type=str, default="cuda:3")
-    
-    # 建议改一下 tag 方便区分，比如 nocls_logits
+    ap.add_argument("--class_names_path", type=Path, default=Path(__file__).with_name("rscls.txt"))
+    ap.add_argument("--label2idx_out", type=Path, default=project_dir / "assets" / "label2idx.json")
+    ap.add_argument("--model_name", default="ViT-B/16")
+    ap.add_argument("--pretrained_root", type=Path, default=project_dir)
+    ap.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--tag", type=str, default="nocls_logits") 
     args = ap.parse_args()
 
     device = args.device
+    dataset_name = args.dataset_name or args.src_path.resolve().name
 
     # 1) 模型加载
     model, preprocess = clip.load(
         args.model_name,
         device=device,
-        download_root='../',
+        download_root=str(args.pretrained_root),
     )
     model.eval()
 
@@ -113,7 +113,7 @@ def main():
                     rec[class_names[idx]] = f"{float(logits[idx]):.6f}"
                 results[filename] = rec
 
-            out_json_path = Path(args.json_out) / DATASET_NAME / sp / f"{isp}.json"
+            out_json_path = args.json_out / dataset_name / sp / f"{isp}.json"
             out_json_path.parent.mkdir(parents=True, exist_ok=True)
             with open(out_json_path, "w", encoding="utf-8") as f:
                 json.dump(results, f, ensure_ascii=False, indent=2)

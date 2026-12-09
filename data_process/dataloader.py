@@ -15,19 +15,8 @@ def get_dataloader(args,
                    split: str ='train',
                    mean: List[float] = None,
                    std: List[float] = None):
-    # 根据数据集选则具体路径
-    if args.dataset_name == 'LEVIR-CD':
-        args.root_dir = '/home/fangc/datasets/LEVIR-CD'
-    elif args.dataset_name == 'WHU-CD':
-        args.root_dir = '/home/fangc/datasets/WHU-CD'
-    elif args.dataset_name == 'SYSU-CD':
-        args.root_dir = '/home/fangc/datasets/SYSU-CD'
-    elif args.dataset_name == 'CDD':
-        args.root_dir = '/home/fangc/datasets/CDD'
-    elif args.dataset_name == 'CLCD':
-        args.root_dir = '/home/fangc/datasets/CLCD'
-    elif args.dataset_name == 'debug':
-        args.root_dir = './samples'
+    default_root = Path('samples') if args.dataset_name == 'debug' else Path('datasets') / args.dataset_name
+    args.root_dir = str(getattr(args, 'data_root', None) or default_root)
 
     dataset = CDDataset(args.root_dir,
                         split, 
