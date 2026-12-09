@@ -65,7 +65,9 @@ CCSA-Net leverages CLIP's vision-language representations to guide change detect
 ├── models/
 │   ├── model.py              # Full model and ablation settings
 │   ├── encoder1.py           # CLIP visual and text encoder
-│   ├── fusion37.py           # MTCTA, CAQA, and their fusion
+│   ├── mtcta.py              # Temporal text alignment and semantic gain/loss maps
+│   ├── caqa.py               # Change-aware query attention
+│   ├── fusion.py             # Multi-scale fusion of MTCTA and CAQA
 │   └── decoder_swin_text.py  # SwinUNet decoder with deep supervision
 ├── ablation/                 # Module-level ablation implementations
 ├── data_process/             # Offline CLIP prompts and class vocabulary

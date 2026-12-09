@@ -65,7 +65,9 @@ CCSA-Net利用CLIP的视觉-语言表示来引导双时相遥感图像的变化�
 ├── models/
 │   ├── model.py              # 完整模型和消融设置
 │   ├── encoder1.py           # CLIP 视觉与文本编码器
-│   ├── fusion37.py           # MTCTA、CAQA 和融合实现
+│   ├── mtcta.py              # 时相文本对齐和语义增益、损失图
+│   ├── caqa.py               # 变化感知查询注意力
+│   ├── fusion.py             # 多尺度融合入口
 │   └── decoder_swin_text.py  # 带深度监督的 SwinUNet 解码器
 ├── ablation/                 # 模块级消融实现
 ├── data_process/             # 离线 CLIP 提示生成与类别词表

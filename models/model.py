@@ -47,7 +47,6 @@ from models.encoder1 import Encoder
 # from models.fusion36 import Fusion # gemini优化损失 k 个通道
 
 # from models.fusion38 import Fusion # 优化37
-# from models.fusion39 import Fusion # 在fusion37上,encoder2做可学习模板, 没有交叉注意力对齐了。
 # from models.fusion40 import Fusion # base37+硕硕哥建议的adapter
 
 
@@ -103,7 +102,7 @@ class Net(nn.Module):
         )
         # cdclip
         if net == 'cdclip':
-            from models.fusion37 import Fusion # 2k 个通道(92.05)
+            from models.fusion import Fusion # 2k 个通道(92.05)
             from models.decoder_swin_text import SwinTextDecoder        
             self.fusion = Fusion(
                 text_global=text_dim, 
