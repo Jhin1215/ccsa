@@ -6,7 +6,7 @@
 ![CLIP](https://img.shields.io/badge/CLIP-1.0-9cf)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-> 👥 **Authors**: Chen Fang, Shuli Cheng\*, Liejun Wang
+> 👥 **Authors**: Chen Fang, Shuli Cheng\*, Liejun Wang\*
 
 ## 📑 Table of Contents
 
@@ -61,24 +61,47 @@ CCSA-Net leverages CLIP's vision-language representations to guide change detect
 ## 📁 Directory Structure
 
 ```text
-.
+ccsa/
 ├── models/
-│   ├── model.py              # Full model and ablation settings
-│   ├── encoder1.py           # CLIP visual and text encoder
-│   ├── mtcta.py              # Temporal text alignment and semantic gain/loss maps
-│   ├── caqa.py               # Change-aware query attention
-│   ├── fusion.py             # Multi-scale fusion of MTCTA and CAQA
-│   └── decoder_swin_text.py  # SwinUNet decoder with deep supervision
-├── ablation/                 # Module-level ablation implementations
-├── data_process/             # Offline CLIP prompts and class vocabulary
-├── tools/                    # Data loading, loss, metrics, and visualization
-├── imgs/                     # Architecture figures
-├── main.py                   # Training and inference entry point
-├── train.py                  # Training loop
-├── infer.py                  # Test-set inference and visualization
-├── train.sh                  # Training launcher
-└── requirements.txt
+│   ├── __init__.py            # Initializes the models package
+│   ├── model.py               # Builds CCSA-Net and selects the model or ablation variant
+│   ├── encoder.py             # Extracts multi-scale CLIP image features and encodes class prompts
+│   ├── mtcta.py               # Aligns text with temporal context and computes semantic gain and loss maps
+│   ├── caqa.py                # Implements change queries, linear attention, and visual reliability gating
+│   ├── fusion.py              # Combines MTCTA and CAQA across feature scales
+│   └── decoder_swin_text.py   # Decodes fused features into change maps with deep supervision
+├── ablation/
+│   ├── fusion.py              # Assembles the module-level ablation variants
+│   ├── text.py                # Provides the text aligner and shared layers used by the ablations
+│   ├── attn_blocks.py         # Implements linear attention and cross-attention for the ablation variants
+│   └── decoder_swin_text.py   # Provides the SwinUNet decoder used by the ablation variants
+├── data_process/
+│   ├── __init__.py            # Exposes the preprocessing modules
+│   └── clip_infer.py          # Generates per-image CLIP logits and the class-to-index JSON
+├── tools/
+│   ├── __init__.py            # Exposes shared utilities
+│   ├── dataloader.py          # Loads image pairs, masks, and prompts for training and inference
+│   ├── rscls.txt              # Shared class vocabulary for CLIP scoring and text encoding
+│   ├── utils.py               # Defines optimizers, learning-rate schedules, and losses
+│   ├── metric_tool.py         # Computes F1, IoU, OA, and Kappa from confusion matrices
+│   ├── logger.py              # Writes logs and profiles parameters, FLOPs, and inference speed
+│   ├── timer.py               # Tracks elapsed time and estimates the remaining training time
+│   └── visualize.py           # Renders model feature heatmaps on the input images
+├── imgs/
+│   ├── framework.jpg          # Overview of the CCSA-Net architecture
+│   ├── mtcta.jpg              # MTCTA pipeline figure
+│   └── caqa.jpg               # CAQA pipeline figure
+├── main.py                    # Parses arguments and launches training or inference
+├── train.py                   # Runs training, validation, and checkpoint selection
+├── infer.py                   # Loads a checkpoint and evaluates the test set
+├── train.sh                   # Shell launcher for the training command
+├── requirements.txt           # Lists dependencies for the documented environment
+├── .gitignore                 # Excludes downloaded data, checkpoints, and local outputs from Git
+├── README.md                  # English project documentation
+└── README_zh.md               # Chinese project documentation
 ```
+
+`main.py` uses `--mode` to call `train.py` or `infer.py`. Both build the model through `models/model.py` and load data through `tools/dataloader.py`. See Inference & Visualization for checkpoint and prompt file locations.
 
 ---
 
@@ -151,9 +174,9 @@ CCSA-Net uses CLIP's zero-shot image classification capability to generate seman
 
 The pipeline consists of three parts:
 
-#### 4.1 Class Name Vocabulary (`data_process/rscls.txt`)
+#### 4.1 Class Name Vocabulary (`tools/rscls.txt`)
 
-Following the ChangeCLIP paradigm, CCSA-Net uses a predefined set of remote sensing semantic class names as the text vocabulary for CLIP zero-shot classification. Each line in `data_process/rscls.txt` contains a class name (English) followed by an optional description:
+Following the ChangeCLIP paradigm, CCSA-Net uses a predefined set of remote sensing semantic class names as the text vocabulary for CLIP zero-shot classification. Each line in `tools/rscls.txt` contains a class name (English) followed by an optional description:
 
 ```
 airport, 飞机场
@@ -183,13 +206,13 @@ The script performs zero-shot inference for every image, producing a ranked list
 3. **Image-by-image inference**: For each image in `{split}/{A|B}/`, preprocess to CLIP input format, then forward through CLIP: `logits_per_image, _ = model(img, text_tokens)`. The output is a vector of length `C` (number of classes), where each value is the raw cosine similarity logit.
 4. **Sorting and storage**: Classes are sorted by logit value (descending), and the full ranked dictionary `{class_name: logit_value}` is saved per image.
 
-**Why raw logits (not softmax probabilities):** The raw logit values are deliberately stored **without softmax normalization**. The softmax normalization is deferred to the training stage, specifically in `models/clip_encoder.py` (line 514):
+**Why raw logits (not softmax probabilities):** The raw logit values are deliberately stored **without softmax normalization**. The encoder applies softmax when building text prompts in `models/encoder.py`:
 
 ```python
 w = torch.softmax(scores, dim=1).unsqueeze(-1)   # (B, K, 1)
 ```
 
-This design choice preserves the full dynamic range of CLIP's similarity scores. During training, the raw logits are converted to a probability distribution over the top-K classes, and the resulting weights are used to compute a prior-weighted text embedding that aggregates semantic information from multiple classes. Normalizing at the inference stage would discard information about the relative confidence gaps between classes, which is valuable for the downstream fusion module.
+This design choice preserves the full dynamic range of CLIP's similarity scores. During training, the raw logits are converted to a probability distribution over the top-K classes, and the resulting weights are used to compute a prior-weighted text embedding that aggregates semantic information from multiple classes. Normalizing during offline scoring would discard information about the relative confidence gaps between classes, which is valuable for the downstream fusion module.
 
 ```json
 // Example: assets/json/WHU-CD/train/A.json

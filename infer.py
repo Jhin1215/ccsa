@@ -70,13 +70,12 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger):
     model.eval()
     cm = ConfusionMatrix(n_class=2)
     mode = 'test' if epoch == -1 else 'valid'
-    pbar = tqdm(enumerate(dataloader), total=len(dataloader),
+    pbar = tqdm(dataloader, total=len(dataloader),
                 desc=f'Valid Epoch {epoch}' if mode == 'valid' else 'Testing')
     print("\nbegining to test!\n") if mode == 'test' else print("\nbegining to valid!\n")
 
     epoch_loss = []
-    img_list = []
-    for idx, batch in pbar:
+    for batch in pbar:
         pre_imgs = batch['pre_imgs'].to(args.device, dtype=torch.float32, non_blocking=True)
         post_imgs = batch['post_imgs'].to(args.device, dtype=torch.float32, non_blocking=True)
         labels = batch['labels'].to(args.device, dtype=torch.float32, non_blocking=True)
@@ -88,7 +87,6 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger):
             text = (idx_t1, idx_t2, sc_t1, sc_t2)
         else:
             text = (None, None, None, None)
-        img_name = batch['img_name'][0]
 
         outputs, _, _ = model((pre_imgs, post_imgs), text)
         loss = args.deep_weight[0] * loss_fn(outputs[0], labels)
@@ -111,11 +109,6 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger):
             'loss': f'{loss.item():.4f}',
         })
 
-        if mode == 'test':
-            img_list.append({'f1': f1,
-                             'img_name': img_name,
-                             'pred': pred,
-                             'label': labels_np})
         del pre_imgs, post_imgs, outputs, loss, labels
 
     avg_loss = round(sum(epoch_loss) / len(epoch_loss), 6)
