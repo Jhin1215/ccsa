@@ -51,7 +51,7 @@ def main():
     ap.add_argument("--json_out", type=Path, default=project_dir / "assets" / "json")
     ap.add_argument("--split", nargs="+", default=["train", "val", "test"])
     ap.add_argument("--img_split", nargs="+", default=["A", "B"])
-    ap.add_argument("--class_names_path", type=Path, default=Path(__file__).with_name("rscls.txt"))
+    ap.add_argument("--class_names_path", type=Path, default=project_dir / "tools" / "rscls.txt")
     ap.add_argument("--label2idx_out", type=Path, default=project_dir / "assets" / "label2idx.json")
     ap.add_argument("--model_name", default="ViT-B/16")
     ap.add_argument("--pretrained_root", type=Path, default=project_dir)

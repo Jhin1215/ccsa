@@ -382,7 +382,6 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger, mean=None, std=None
     print("\nbegining to test!\n") if mode == 'test' else print("\nbegining to valid!\n")
 
     epoch_loss = []
-    img_list = []
     for idx, batch in pbar:
         pre_imgs = batch['pre_imgs'].to(args.device, dtype=torch.float32, non_blocking=True)
         post_imgs = batch['post_imgs'].to(args.device, dtype=torch.float32, non_blocking=True)
@@ -477,7 +476,6 @@ def val(args, dataloader, model, loss_fn, lr, epoch, logger, mean=None, std=None
             # )
         del pre_imgs, post_imgs, outputs, loss, labels
 
-    # generate_red_green_map(args, img_list)
     avg_loss = round(sum(epoch_loss) / len(epoch_loss), 6)
     score_dict = cm.get_scores()
     text = (

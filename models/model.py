@@ -3,53 +3,9 @@ from pathlib import Path
 
 import torch, clip
 import torch.nn as nn
-import torch.nn.init as init
 import torch.nn.functional as F
 
-# from models.encoder import Encoder  # 无文本
-from models.encoder1 import Encoder
-# from models.encoder2 import Encoder
-# from models.encoder3 import Encoder
-# from models.fusion import Fusion
-# from models.fusion1 import Fusion
-# from models.fusion2 import Fusion
-#from models.fusion4 import Fusion
-#from models.fusion5 import Fusion
-#from models.fusion6 import Fusion
-#from models.fusion7 import Fusion
-# from models.fusion8 import Fusion
-# from models.fusion11 import Fusion
-# from models.fusion12 import Fusion # 视觉最好
-# from models.fusion10 import Fusion # swin fusion
-# from models.fusion13 import Fusion # 加入文本
-# from models.fusion15 import Fusion # 加入文本
-# from models.fusion16 import Fusion # 目前最好 92.01
-# from models.fusion16all import Fusion 
-# from models.fusion17 import Fusion # 方案1
-# from models.fusion18 import Fusion # 方案1+2
-#from models.fusion19 import Fusion # 加入se
-#from models.fusion20 import Fusion # 改对抗公式，修复一下逻辑小bug
-#from models.fusion21 import Fusion # 小改优化
-# from models.fusion22 import Fusion # base16,替换对抗公式
-# from models.fusion16bantiaozhi import Fusion 
-# from models.fusion16banbiastiaozhi import Fusion 
-# from models.fusion23 import Fusion
-# from models.fusion24 import Fusion  
-# from models.fusion12 import Fusion 
-# from models.fusion26 import Fusion #不是居于16改的，就加入了一个对齐和图文交叉注意力（3个），没有调制
-# from models.fusion27 import Fusion #3个交叉注意力，有q调制。
-# from models.fusion28 import Fusion # 全局视文对齐，拼接到-1 -2.调整 bias。
-# from models.fusion30 import Fusion # gemini优化28
-# from models.fusion31 import Fusion # gemini优化28-交叉和q查询给了动态参数。
-# from models.fusion32 import Fusion # gemini优化29-加了可学习残差
-# from models.fusion33 import Fusion # gput优化公式(92.04)
-# from models.fusion35 import Fusion # gput优化公式 + gpt优化对齐 3k 个通道
-# from models.fusion36 import Fusion # gemini优化损失 k 个通道
-
-# from models.fusion38 import Fusion # 优化37
-# from models.fusion40 import Fusion # base37+硕硕哥建议的adapter
-
-
+from models.encoder import Encoder
 
 
 class Net(nn.Module):

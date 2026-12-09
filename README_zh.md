@@ -6,7 +6,7 @@
 ![CLIP](https://img.shields.io/badge/CLIP-1.0-9cf)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-> 👥 **作者**: Chen Fang, Shuli Cheng\*, Liejun Wang
+> 👥 **作者**: Chen Fang, Shuli Cheng\*, Liejun Wang\*
 
 ## 📑 目录
 
@@ -61,24 +61,47 @@ CCSA-Net利用CLIP的视觉-语言表示来引导双时相遥感图像的变化�
 ## 📁 目录结构
 
 ```text
-.
+ccsa/
 ├── models/
-│   ├── model.py              # 完整模型和消融设置
-│   ├── encoder1.py           # CLIP 视觉与文本编码器
-│   ├── mtcta.py              # 时相文本对齐和语义增益、损失图
-│   ├── caqa.py               # 变化感知查询注意力
-│   ├── fusion.py             # 多尺度融合入口
-│   └── decoder_swin_text.py  # 带深度监督的 SwinUNet 解码器
-├── ablation/                 # 模块级消融实现
-├── data_process/             # 离线 CLIP 提示生成与类别词表
-├── tools/                    # 数据加载、损失、指标与可视化
-├── imgs/                     # 模型架构图
-├── main.py                   # 训练和推理入口
-├── train.py                  # 训练流程
-├── infer.py                  # 测试与可视化
-├── train.sh                  # 训练启动脚本
-└── requirements.txt
+│   ├── __init__.py            # 初始化模型包
+│   ├── model.py               # 组装 CCSA-Net，并选择完整模型或消融变体
+│   ├── encoder.py             # 提取多尺度 CLIP 视觉特征并编码类别提示
+│   ├── mtcta.py               # 利用时相上下文对齐文本，并计算语义增益与损失图
+│   ├── caqa.py                # 实现变化查询、线性注意力和视觉可靠性门控
+│   ├── fusion.py              # 在各尺度组织 MTCTA 与 CAQA 的融合
+│   └── decoder_swin_text.py   # 对融合特征解码，生成带深度监督的变化图
+├── ablation/
+│   ├── fusion.py              # 组装模块级消融变体
+│   ├── text.py                # 提供消融用的文本对齐器和共用组件
+│   ├── attn_blocks.py         # 实现消融变体用的线性注意力和交叉注意力
+│   └── decoder_swin_text.py   # 提供消融变体使用的 SwinUNet 解码器
+├── data_process/
+│   ├── __init__.py            # 导出预处理模块
+│   └── clip_infer.py          # 离线生成逐图 CLIP logits 和类别索引 JSON
+├── tools/
+│   ├── __init__.py            # 导出共用工具模块
+│   ├── dataloader.py          # 加载训练和推理用的双时相图像、掩膜与类别提示
+│   ├── rscls.txt              # 离线 CLIP 打分和模型文本编码共用的类别词表
+│   ├── utils.py               # 定义优化器、学习率调度和损失函数
+│   ├── metric_tool.py         # 根据混淆矩阵计算 F1、IoU、OA 和 Kappa
+│   ├── logger.py              # 写入日志并统计参数量、FLOPs 和推理速度
+│   ├── timer.py               # 统计已用时长并估算剩余训练时间
+│   └── visualize.py           # 生成模型特征热力图并叠加到输入图像上
+├── imgs/
+│   ├── framework.jpg          # CCSA-Net 整体架构图
+│   ├── mtcta.jpg              # MTCTA 流程图
+│   └── caqa.jpg               # CAQA 流程图
+├── main.py                    # 解析参数并启动训练或推理
+├── train.py                   # 执行训练、验证和权重筛选
+├── infer.py                   # 加载模型权重并评估测试集
+├── train.sh                   # 训练命令的 Shell 启动脚本
+├── requirements.txt           # 列出运行环境的安装依赖
+├── .gitignore                 # 将下载的数据、权重和本地输出排除在 Git 之外
+├── README.md                  # 英文项目说明
+└── README_zh.md               # 中文项目说明
 ```
+
+`main.py` 根据 `--mode` 调用 `train.py` 或 `infer.py`。两者都通过 `models/model.py` 构建模型，并使用 `tools/dataloader.py` 读取数据。权重与类标的下载和解压路径见「推理与可视化」。
 
 ---
 
@@ -151,9 +174,9 @@ CCSA-Net利用CLIP的零样本图像分类能力为每张图像生成语义文�
 
 该流程包含三个部分：
 
-#### 4.1 类别名称词汇表（`data_process/rscls.txt`）
+#### 4.1 类别名称词汇表（`tools/rscls.txt`）
 
-遵循ChangeCLIP范式，CCSA-Net使用一组预定义的遥感语义类别名称作为CLIP零样本分类的文本词汇表。`data_process/rscls.txt` 中每行包含一个英文类别名称和可选的中文描述：
+遵循ChangeCLIP范式，CCSA-Net使用一组预定义的遥感语义类别名称作为CLIP零样本分类的文本词汇表。`tools/rscls.txt` 中每行包含一个英文类别名称和可选的中文描述：
 
 ```
 airport, 飞机场
@@ -183,7 +206,7 @@ farmland, 农田
 3. **逐图像推理**: 对 `{split}/{A|B}/` 中的每张图像，预处理为CLIP输入格式，然后通过CLIP前向传播：`logits_per_image, _ = model(img, text_tokens)`。输出是长度为C（类别数）的向量，每个值为图像嵌入与对应类别文本嵌入之间的原始余弦相似度logit。
 4. **排序与存储**: 类别按logit值降序排列，每张图像保存完整的排序字典 `{class_name: logit_value}`。
 
-**为什么使用原始logit（而非softmax概率）:** 原始logit值被刻意存储为**未经softmax归一化**的形式。softmax归一化被推迟到训练阶段执行，具体在 `models/clip_encoder.py`（第514行）：
+**为什么使用原始logit（而非softmax概率）:** 原始logit值被刻意存储为**未经softmax归一化**的形式。模型在 `models/encoder.py` 中构造文本提示时再进行 softmax 归一化：
 
 ```python
 w = torch.softmax(scores, dim=1).unsqueeze(-1)   # (B, K, 1)
