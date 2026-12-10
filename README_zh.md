@@ -168,7 +168,7 @@ basename -a train/A/*.png > train/list/train.txt
 
 ### 4. CLIP提示生成
 
-CCSA-Net利用CLIP的零样本图像分类能力为每张图像生成语义文本提示。这是训练前必须完成的**离线预处理步骤**。
+CCSA-Net 利用 CLIP 的零样本图像分类为每张图像生成语义文本提示。四个数据集可以直接使用[已发布的提示 JSON](#6-推理与可视化)，也可以按下面的步骤离线生成。
 
 > **前置依赖**: 通过 `pip install git+https://github.com/openai/CLIP.git` 安装OpenAI CLIP（已包含在 `requirements.txt` 中）。
 
@@ -290,26 +290,52 @@ python main.py --mode train --gpu 0 --net cdclip --topk 5 --dataset_name WHU-CD
 
 ### 6. 推理与可视化
 
-**权重和预生成类标**：[网盘占位链接（待替换，暂不可下载）](https://example.invalid/ccsa-net-downloads)。
+CCSA-Net 模型权重、CLIP 零样本分类生成的类别提示 JSON，以及 CLIP RN50 和 ViT-B/16 的预训练权重，均可通过下方链接下载：\
+https://pan.baidu.com/s/1C252r9SCAkAVOqBrSduT8A?pwd=t6y2 提取码: t6y2
 
-下载后，把四个数据集的权重及类标 JSON 按以下结构放到仓库根目录：
+#### 6.1 放置下载文件
+
+把分享文件夹里的内容按原目录结构复制到 `main.py` 所在的仓库根目录。
 
 ```text
-checkpoints/
-├── whu/best_model.pth
-├── levir/best_model.pth
-├── cdd/best_model.pth
-└── gz-cd/best_model.pth
-assets/
-├── label2idx.json
-└── json/<dataset_name>/<split>/{A,B}.json
+ccsa/
+├── weights/
+│   └── <checkpoint_subdir>/best_model.pth
+├── assets/
+│   ├── label2idx.json
+│   └── json/<dataset_name>/<split>/{A,B}.json
+├── RN50.pt
+└── ViT-B-16.pt
 ```
+
+`assets/` 包含类别索引，以及 `train`、`val`、`test` 各划分中两个时相的预生成类别分数。图像、变化掩膜和样本列表按[数据集准备](#3-数据集准备)中的结构另行放置。
+
+#### 6.2 推理时的权重加载流程
+
+1. `--net cdclip` 先从仓库根目录读取 `RN50.pt`，用预训练的 OpenAI CLIP RN50 初始化 CCSA-Net。
+2. `infer.py` 再把对应数据集的 `best_model.pth` 加载到整个网络。训练 CCSA-Net 时对 CLIP 视觉骨干做了部分微调，微调后的参数已保存在完整 checkpoint 中。因此，这一步会恢复推理实际使用的 CLIP 权重。
+3. 测试数据加载器读取 `assets/json/<dataset_name>/test/` 下的 `A.json`、`B.json` 和 `assets/label2idx.json`，为每对图像构造 Top-5 类别提示。
+
+发布的四份完整模型权重均使用 RN50 骨干。`ViT-B-16.pt` 用于离线提示生成和 `--net base_vit` 变体的 CLIP 初始化。如果使用 `base_vit` 做 CCSA-Net 推理，需要加载对应变体训练出的完整 checkpoint。
+
+#### 6.3 运行推理
+
+在仓库根目录运行以下命令。
 
 ```bash
 python main.py --mode infer --gpu 0 --net cdclip --topk 5 \
     --dataset_name WHU-CD --data_root ./datasets/WHU-CD \
-    --checkpoint_root ./checkpoints/whu
+    --checkpoint_root ./weights/whu
 ```
+
+`--checkpoint_root` 指向包含 `best_model.pth` 的目录。如果本地已有 `checkpoints/` 目录，WHU-CD 可使用 `./checkpoints/whu`。`--data_root` 指向对应的数据集目录。
+
+| `--dataset_name` | 下载目录对应的 `--checkpoint_root` |
+| --- | --- |
+| `WHU-CD` | `./weights/whu` |
+| `LEVIR-CD` | `./weights/levir` |
+| `CDD` | `./weights/cdd` |
+| `GZ-CD` | `./weights/gz-cd` |
 
 评估指标写入 `results-WHU-CD-cdclip/infer_log.txt`，热力图保存在 `results-WHU-CD-cdclip/heatmaps/`。
 
